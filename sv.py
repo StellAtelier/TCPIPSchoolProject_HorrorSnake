@@ -27,6 +27,7 @@ LEADERBOARD_FILE = 'leaderboard.json'
 DEFAULT_SCORE = 0
 DEFAULT_FRUITS = 0
 DEFAULT_LENGTH = 3  # 初始蛇身長度（含蛇頭）
+DEFAULT_DODGES = 0  # 初始躲過跳殺次數
 
 lock = threading.Lock()
 # 依 IP 記錄玩家資料：{ ip: {'score': int, 'fruits': int, 'length': int, 'status': str, 'reason': str} }
@@ -62,6 +63,7 @@ def get_or_create_record(ip):
             'score': DEFAULT_SCORE,
             'fruits': DEFAULT_FRUITS,
             'length': DEFAULT_LENGTH,
+            'dodges': DEFAULT_DODGES,
             'status': 'normal',
             'reason': '',
         }
@@ -75,7 +77,7 @@ def send_line(sock, text):
 
 def build_state_msg(rec):
     return (
-        f"STATE|{rec['score']}|{rec['fruits']}|{rec['length']}"
+        f"STATE|{rec['score']}|{rec['fruits']}|{rec['length']}|{rec.get('dodges', 0)}"
         f"|{rec['status']}|{rec['reason']}"
     )
 
@@ -101,15 +103,17 @@ def handle_disconnect(ip, new_sock, sockname):
             print(f'[斷線結算] {ip} 無警告斷線：分數 -10、身體 +1 -> {rec}')
         elif status == 'warning':
             rec['score'] += 3
+            rec['dodges'] = rec.get('dodges', 0) + 1
             rec['status'] = 'normal'
             rec['reason'] = ''
-            print(f'[斷線結算] {ip} 警告期斷線：分數 +3 -> {rec}')
+            print(f'[斷線結算] {ip} 警告期斷線：分數 +3、躲過 +1 -> {rec}')
         elif status == 'danger':
             rec['score'] += 5
             rec['length'] = max(2, rec['length'] - 1)
+            rec['dodges'] = rec.get('dodges', 0) + 1
             rec['status'] = 'normal'
             rec['reason'] = ''
-            print(f'[斷線結算] {ip} 危險期斷線：分數 +5、身體 -1 -> {rec}')
+            print(f'[斷線結算] {ip} 危險期斷線：分數 +5、身體 -1、躲過 +1 -> {rec}')
         elif status == 'fail':
             print(f'[斷線結算] {ip} 維持失敗畫面 -> {rec}')
     print('Remote {} disconnected, close the socket.'.format(sockname))
@@ -132,12 +136,12 @@ def process_message(ip, new_sock, text):
             send_line(new_sock, resp)
 
         elif cmd == 'EAT':
-            # 只更新吃過的果和身體長度（分數依規則 +1）
+            # 只更新吃過的果和身體長度（分數依規則 +3）
             if len(parts) >= 3:
                 try:
                     new_fruits = int(parts[1])
                     new_length = int(parts[2])
-                    rec['score'] += 1
+                    rec['score'] += 3
                     rec['fruits'] = new_fruits
                     rec['length'] = max(2, new_length)
                     print(f'[吃果] {ip} score={rec["score"]} fruits={rec["fruits"]} length={rec["length"]}')
@@ -164,6 +168,7 @@ def process_message(ip, new_sock, text):
             rec['score'] = DEFAULT_SCORE
             rec['fruits'] = DEFAULT_FRUITS
             rec['length'] = DEFAULT_LENGTH
+            rec['dodges'] = DEFAULT_DODGES
             rec['status'] = 'normal'
             rec['reason'] = ''
             resp = build_state_msg(rec)
@@ -180,6 +185,7 @@ def process_message(ip, new_sock, text):
                 'score': rec['score'],
                 'fruits': rec['fruits'],
                 'length': rec['length'],
+                'dodges': rec.get('dodges', 0),
             }
             leaderboard.append(entry)
             save_leaderboard()
