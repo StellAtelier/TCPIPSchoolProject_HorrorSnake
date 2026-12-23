@@ -147,6 +147,9 @@ def _init_win_api():
         user32.GetForegroundWindow.argtypes = []
         user32.GetForegroundWindow.restype = wintypes.HWND
 
+        user32.IsWindowVisible.argtypes = [wintypes.HWND]
+        user32.IsWindowVisible.restype = wintypes.BOOL
+
         user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
         user32.GetAsyncKeyState.restype = wintypes.SHORT
 
@@ -237,13 +240,23 @@ def flush_stdin_buffer():
 
 
 def _is_console_focused():
-    """僅在目前終端機視窗位於前景時讀取硬體按鍵，避免切換視窗打字誤控貪吃蛇。"""
+    """
+    判斷目前終端機是否位於前景：
+    - Windows Terminal (WT_SESSION) 或 VS Code / IDE 內建終端機的 GetConsoleWindow()
+      回傳的是隱藏的虛擬控制台 (PseudoConsole)，與前景視窗控制代碼不同，
+      因此偵測到隱藏視窗或 WT_SESSION 時直接放行，避免所有按鍵被吃掉。
+    - 傳統獨立 conhost 視窗則正常比對前景視窗，避免切視窗打字誤控。
+    """
     if os.name != 'nt':
         return True
     try:
+        if os.environ.get('WT_SESSION') or os.environ.get('TERM_PROGRAM'):
+            return True
         _init_win_api()
         console_hwnd = ctypes.windll.kernel32.GetConsoleWindow()
         if not console_hwnd:
+            return True
+        if not ctypes.windll.user32.IsWindowVisible(console_hwnd):
             return True
         foreground_hwnd = ctypes.windll.user32.GetForegroundWindow()
         return foreground_hwnd == console_hwnd
@@ -388,23 +401,51 @@ def restore_terminal_mode():
             pass
 
 
+def _poll_msvcrt_keys():
+    """讀取 msvcrt 緩衝區中的有效按鍵（作為所有 Windows 終端機的可靠備援，並過濾輸入法暫存字元）。"""
+    keys = []
+    try:
+        while msvcrt.kbhit():
+            ch = msvcrt.getwch()
+            if ch in ('\x00', '\xe0'):
+                if msvcrt.kbhit():
+                    code = msvcrt.getwch()
+                    mapped = {'H': 'w', 'P': 's', 'K': 'a', 'M': 'd'}.get(code)
+                    if mapped:
+                        keys.append(mapped)
+            else:
+                low = ch.lower()
+                if low in KEY_TO_DIR or low in ('r', 'n', 'm'):
+                    keys.append(low)
+    except Exception:
+        pass
+    return keys
+
+
 def read_key_nonblocking():
-    """非阻塞讀取單一按鍵；Windows 使用 GetAsyncKeyState 繞過輸入法組字卡鍵。"""
+    """非阻塞讀取單一按鍵；Windows 併用 GetAsyncKeyState（繞過輸入法）與 msvcrt（相容所有終端機）。"""
     if os.name == 'nt':
-        # 清空 msvcrt 緩衝區，避免輸入法字元堆積卡鍵
-        flush_stdin_buffer()
-        if not _is_console_focused():
-            _win_pending_keys.clear()
+        msvcrt_keys = _poll_msvcrt_keys()
+        hw_keys = []
+        if _is_console_focused():
+            _init_win_api()
+            user32 = ctypes.windll.user32
+            for vk, ch in WIN_VK_MAP.items():
+                pressed = bool(user32.GetAsyncKeyState(vk) & 0x8000)
+                was_pressed = _win_prev_vk_state[vk]
+                _win_prev_vk_state[vk] = pressed
+                if pressed and not was_pressed:
+                    hw_keys.append(ch)
+        else:
             for vk in _win_prev_vk_state:
                 _win_prev_vk_state[vk] = False
-            return None
-        user32 = ctypes.windll.user32
-        for vk, ch in WIN_VK_MAP.items():
-            pressed = bool(user32.GetAsyncKeyState(vk) & 0x8000)
-            was_pressed = _win_prev_vk_state[vk]
-            _win_prev_vk_state[vk] = pressed
-            if pressed and not was_pressed:
-                _win_pending_keys.append(ch)
+
+        # 優先採用硬體鍵（避免輸入法攔截）；若硬體鍵未觸發則使用 msvcrt，避免同一次按鍵重複排入
+        if hw_keys:
+            _win_pending_keys.extend(hw_keys)
+        elif msvcrt_keys:
+            _win_pending_keys.extend(msvcrt_keys)
+
         if _win_pending_keys:
             return _win_pending_keys.popleft()
         return None
