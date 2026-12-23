@@ -109,11 +109,11 @@ def handle_disconnect(ip, new_sock, sockname):
             print(f'[斷線結算] {ip} 警告期斷線：分數 +3、躲過 +1 -> {rec}')
         elif status == 'danger':
             rec['score'] += 5
-            rec['length'] = max(2, rec['length'] - 2)
+            rec['length'] = max(2, rec['length'] - 3)
             rec['dodges'] = rec.get('dodges', 0) + 1
             rec['status'] = 'normal'
             rec['reason'] = ''
-            print(f'[斷線結算] {ip} 危險期斷線：分數 +5、身體 -2、躲過 +1 -> {rec}')
+            print(f'[斷線結算] {ip} 危險期斷線：分數 +5、身體 -3、躲過 +1 -> {rec}')
         elif status == 'fail':
             print(f'[斷線結算] {ip} 維持失敗畫面 -> {rec}')
     print('Remote {} disconnected, close the socket.'.format(sockname))
