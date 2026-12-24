@@ -23,6 +23,8 @@ os = _ensure_package('os')
 time = _ensure_package('time')
 random = _ensure_package('random')
 json = _ensure_package('json')
+secrets = _ensure_package('secrets')
+string = _ensure_package('string')
 collections = _ensure_package('collections')
 deque = collections.deque
 
@@ -37,6 +39,30 @@ else:
 
 BUFFER_SIZE = 4096
 remote_addr = ('127.0.0.1', 6000)
+PLAYER_ID_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'player_id.txt')
+PLAYER_ID_LENGTH = 16
+
+
+def get_or_create_player_id():
+    if os.path.exists(PLAYER_ID_FILE):
+        try:
+            with open(PLAYER_ID_FILE, 'r', encoding='utf-8') as f:
+                pid = f.read().strip()
+                if len(pid) == PLAYER_ID_LENGTH and pid.isalnum():
+                    return pid
+        except OSError:
+            pass
+    alphabet = string.ascii_letters + string.digits
+    pid = ''.join(secrets.choice(alphabet) for _ in range(PLAYER_ID_LENGTH))
+    try:
+        with open(PLAYER_ID_FILE, 'w', encoding='utf-8') as f:
+            f.write(pid)
+    except OSError:
+        pass
+    return pid
+
+
+PLAYER_ID = get_or_create_player_id()
 
 # 遊戲棋盤設定（含外牆）
 BOARD_W = 22
@@ -515,7 +541,6 @@ def hard_exit():
 
 
 def tcp_server():
-    """接收 sv 封包（比照參考程式的 tcp_server 執行緒風格）。"""
     global saved_msg
     recv_buf = ''
     while running:
@@ -900,7 +925,7 @@ def run_game_round(initial_score, initial_fruits, initial_length, initial_dodges
 
 def tcp_client():
     """遊戲主迴圈（比照參考程式的 tcp_client 執行緒風格）。"""
-    safe_send('JOIN')
+    safe_send(f'JOIN|{PLAYER_ID}')
     if not state_ready.wait(timeout=5.0):
         print('無法取得伺服器狀態，程式結束')
         hard_exit()
